@@ -3,8 +3,9 @@ import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/react';
 import {
   Plus, Edit, Trash, Search, Eye, MapPin, MapPinOff, User, Calendar, FileText, Download,
   Euro, Bell, AlertTriangle, Inbox, BadgeCheck, Ban, MoreVertical, Phone, Navigation, Clock,
-  Map as MapIcon, Loader2,
+  Map as MapIcon, Loader2, FileUp,
 } from 'lucide-react';
+import { uploadAttachment, deleteAttachment } from '../../services/menuiserieAttachments';
 import AddressAutocomplete from './AddressAutocomplete';
 import NearbyOrders from './NearbyOrders';
 import { hasCoords, coordsOf, ordersWithin, needsGeocoding, geocodingFailed } from '../../services/geoUtils';
@@ -270,7 +271,8 @@ const initialLinesFromOrder = (order) => {
 
 // `interventionOptions` = les tâches du corps d'état « Menuiserie ».
 // `chargeAffaireOptions` = liste des chargé(e)s d'affaire (table charge_affaires).
-const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOptions, defaultCategory, defaultDevisValide = false, onSubmit, onCancel }) => {
+// `isNew` : bon pré-rempli (import PDF) mais pas encore créé.
+const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOptions, defaultCategory, defaultDevisValide = false, isNew = false, onSubmit, onCancel }) => {
   const [form, setForm] = useState(order ? {
     client_name: order.client_name || '',
     // Anciens bons : plusieurs numéros tapés à la suite -> un par champ
@@ -721,7 +723,7 @@ const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOption
           Annuler
         </button>
         <button onClick={submit} disabled={submitting} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
-          {submitting ? 'Localisation…' : order ? 'Enregistrer' : 'Créer le bon'}
+          {submitting ? 'Localisation…' : order && !isNew ? 'Enregistrer' : 'Créer le bon'}
         </button>
       </div>
     </div>
@@ -1153,6 +1155,10 @@ function MenuiserieManagement() {
   const [nearbyRadius, setNearbyRadius] = useState(5);
   // Carte admin : afficher aussi les bons « en attente » (masqués par défaut)
   const [mapShowWaiting, setMapShowWaiting] = useState(false);
+  // Import de BT / demandes de devis (PDF) : file d'attente + état d'analyse
+  const importInputRef = useRef(null);
+  const importQueueRef = useRef([]);
+  const [importing, setImporting] = useState(null); // { name, step, remaining }
   // 'failed' : n'afficher que les bons dont l'adresse n'a pas pu être localisée
   // (toutes sous-sections confondues), pour les corriger.
   const [geoFilter, setGeoFilter] = useState('all');
@@ -1251,9 +1257,79 @@ function MenuiserieManagement() {
     }
   };
 
+  // --- Import PDF (BT / demande de devis) ------------------------------------
+  // Lecture du PDF (pdf.js, chargé à la demande), détection du type, bon
+  // pré-rempli ouvert dans le formulaire de création ; le PDF est joint au bon.
+  // Plusieurs fichiers = file d'attente, un formulaire après l'autre.
+  const processNextImport = async () => {
+    const file = importQueueRef.current.shift();
+    if (!file) {
+      setImporting(null);
+      setModal({ type: null });
+      return;
+    }
+    setImporting({ name: file.name, step: 'Lecture du PDF…', remaining: importQueueRef.current.length });
+    try {
+      const { importBtPdf, buildOrderPrefill } = await import('../../services/btImport');
+      const parsed = await importBtPdf(file);
+      if (parsed.number) {
+        const dup = orders.find((o) => String(o.bt_number || '').replace(/\s/g, '') === parsed.number);
+        if (dup && !window.confirm(
+          `Le N° ${parsed.number} existe déjà (${dup.client_name || 'client inconnu'} — ${categoryLabel(orderCategory(dup))}).\nImporter quand même ?`,
+        )) {
+          processNextImport();
+          return;
+        }
+      }
+      const id = generateUUID();
+      let attachment = null;
+      try {
+        setImporting((s) => ({ ...s, step: 'Enregistrement du PDF en pièce jointe…' }));
+        attachment = await uploadAttachment(file, id, null);
+      } catch (e) {
+        console.warn('PDF non joint au bon :', e);
+        parsed.warnings.push("Le PDF n'a pas pu être joint au bon (ajoute-le à la main dans Pièces jointes).");
+      }
+      const prefill = buildOrderPrefill(parsed, { id, chargeAffaireOptions, attachment });
+      setImporting(null);
+      setModal({
+        type: 'create',
+        prefill,
+        importInfo: { fileName: file.name, type: parsed.type, warnings: parsed.warnings, remaining: importQueueRef.current.length, attachment },
+      });
+    } catch (e) {
+      console.error('Import PDF :', e);
+      alert(`Impossible de lire « ${file.name} » : ${e?.message || e}`);
+      processNextImport();
+    }
+  };
+  const startImportQueue = (files) => {
+    importQueueRef.current = Array.from(files || []).filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    if (importQueueRef.current.length === 0) {
+      alert('Choisis un ou plusieurs fichiers PDF (bon de travaux ou demande de devis).');
+      return;
+    }
+    processNextImport();
+  };
+  // Fermeture du formulaire d'import sans créer : on retire le PDF déjà
+  // envoyé en pièce jointe, puis on passe au fichier suivant.
+  const closeCreate = async () => {
+    const att = modal.importInfo?.attachment;
+    if (att?.path) {
+      try { await deleteAttachment(att.path); } catch (e) { console.warn('PJ orpheline non supprimée :', e); }
+    }
+    if (importQueueRef.current.length > 0) processNextImport();
+    else setModal({ type: null });
+  };
+
   // Après enregistrement : si le bon a un rendez-vous et une position, on
   // propose les bons proches encore à planifier (regroupement de la tournée).
   const afterSave = (saved) => {
+    // Import en série : on enchaîne sur le fichier suivant.
+    if (importQueueRef.current.length > 0) {
+      processNextImport();
+      return;
+    }
     if (saved.scheduled_date && hasCoords(saved) && !saved.cancelled) {
       const candidates = orders.filter((o) => o.id !== saved.id && needsFieldVisit(o) && !o.scheduled_date);
       if (ordersWithin(candidates, coordsOf(saved), 5).length > 0) {
@@ -1494,6 +1570,22 @@ function MenuiserieManagement() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-2xl lg:text-4xl font-bold text-gray-800">Menuiserie</h1>
         <div className="flex items-center gap-2 flex-1 sm:flex-none justify-end">
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            className="hidden"
+            onChange={(e) => { startImportQueue(e.target.files); e.target.value = ''; }}
+          />
+          <button
+            onClick={() => importInputRef.current?.click()}
+            disabled={!!importing}
+            className="flex items-center justify-center gap-2 px-3 lg:px-4 py-2 bg-indigo-700 text-white rounded-lg hover:bg-indigo-800 text-sm lg:text-base disabled:opacity-60"
+            title="Importer un bon de travaux ou une demande de devis (PDF) : le bon est pré-rempli"
+          >
+            {importing ? <Loader2 className="h-5 w-5 animate-spin" /> : <FileUp className="h-5 w-5" />} Importer PDF
+          </button>
           <button
             onClick={() => setModal({ type: 'map' })}
             className="flex items-center justify-center gap-2 px-3 lg:px-4 py-2 bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 text-sm lg:text-base"
@@ -1517,6 +1609,12 @@ function MenuiserieManagement() {
       </div>
 
       <GeocodeProgress progress={geoProgress} />
+      {importing && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900">
+          <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
+          Import de « {importing.name} » — {importing.step}{importing.remaining > 0 ? ` (+${importing.remaining} fichier(s) ensuite)` : ''}
+        </div>
+      )}
       {(failedGeo.length > 0 || geoFilter === 'failed') && (
         <div className="flex items-center gap-2 flex-wrap text-xs">
           <button
@@ -1579,7 +1677,7 @@ function MenuiserieManagement() {
       {isClosedTab && geoFilter !== 'failed' && (
         <div className="flex items-center gap-2 flex-wrap text-sm">
           <span className="text-xs text-gray-500">Facturation :</span>
-          {[['all', 'Tous'], ['petites_interventions', 'Petites interventions'], ['commande_portes', 'Chantiers neufs']].map(([value, label]) => {
+          {[['all', 'Tous'], ...Object.entries(MENUISERIE_CATEGORIES)].map(([value, label]) => {
             const count = orders.filter((o) => orderMatchesTab(o, category) && (value === 'all' || orderCategory(o) === value)).length;
             const active = closedCategory === value;
             return (
@@ -1865,8 +1963,34 @@ function MenuiserieManagement() {
       </div>
 
       {modal.type === 'create' && (
-        <Modal title={`Nouveau bon — ${category === 'termines' || category === 'termines_factures' ? 'Menuiserie' : tabLabel(category)}`} onClose={() => setModal({ type: null })}>
+        <Modal
+          title={modal.importInfo
+            ? `Import — ${modal.importInfo.fileName}`
+            : `Nouveau bon — ${category === 'termines' || category === 'termines_factures' ? 'Menuiserie' : tabLabel(category)}`}
+          onClose={closeCreate}
+        >
+          {modal.importInfo && (
+            <div className={`mb-4 px-3 py-2 rounded-lg border text-sm ${modal.importInfo.type ? 'bg-indigo-50 border-indigo-200 text-indigo-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+              <p className="font-medium">
+                {modal.importInfo.type === 'bon_travaux' ? 'Bon de travaux reconnu'
+                  : modal.importInfo.type === 'demande_devis' ? 'Demande de devis reconnue'
+                    : 'Type de document non reconnu — choisis la sous-section'}
+                {modal.importInfo.attachment ? ' · PDF joint au bon' : ''}
+              </p>
+              {modal.importInfo.warnings.length > 0 && (
+                <ul className="list-disc list-inside text-xs mt-1 space-y-0.5">
+                  {modal.importInfo.warnings.map((w) => <li key={w}>{w}</li>)}
+                </ul>
+              )}
+              <p className="text-xs mt-1">
+                Vérifie les champs (locataire, adresse, téléphones, interventions) puis « Créer le bon ».
+                {modal.importInfo.remaining > 0 ? ` Encore ${modal.importInfo.remaining} fichier(s) ensuite.` : ''}
+              </p>
+            </div>
+          )}
           <OrderForm
+            order={modal.prefill || undefined}
+            isNew
             defaultCategory={
               category === 'portes_validees' ? 'commande_portes'
                 : MENUISERIE_CATEGORIES[category] ? category
@@ -1877,7 +2001,7 @@ function MenuiserieManagement() {
             interventionOptions={interventionOptions}
             chargeAffaireOptions={chargeAffaireOptions}
             onSubmit={handleCreate}
-            onCancel={() => setModal({ type: null })}
+            onCancel={closeCreate}
           />
         </Modal>
       )}

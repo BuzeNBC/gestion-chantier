@@ -22,3 +22,7 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Documents de travail (BT, devis) : données personnelles, jamais versionnés
+/*.pdf
+/*.PDF

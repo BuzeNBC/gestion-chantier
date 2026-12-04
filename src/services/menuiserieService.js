@@ -44,7 +44,8 @@ export const MENUISERIE_PHOTO_CATEGORIES = {
 // NB : la valeur technique `commande_portes` est conservée en base (contrainte
 // CHECK de la migration 0009) ; seul le libellé affiché a changé.
 export const MENUISERIE_CATEGORIES = {
-  petites_interventions: 'Petites interventions',
+  petites_interventions: 'Demandes de devis',
+  bon_travaux: 'Bons de travaux',
   commande_portes: 'Chantiers neufs',
 };
 
@@ -55,14 +56,18 @@ export const categoryLabel = (category) =>
   MENUISERIE_CATEGORIES[category] || MENUISERIE_CATEGORIES.petites_interventions;
 
 // Onglets affichés côté admin ET côté menuisier (même découpage partout) :
-//   - Petites interventions : bons en cours de cette sous-section
+//   - Demandes de devis     : on va voir, on chiffre, le donneur d'ordre fait
+//                             valider par le locataire (valeur technique
+//                             historique : petites_interventions)
+//   - Bons de travaux       : BT reçus -> travaux à réaliser puis facturer
 //   - Chantiers neufs       : chantiers en ATTENTE de validation du devis
 //   - Devis validés         : chantiers neufs dont le devis est validé -> production
 //   - Terminés              : tous les bons dont les interventions sont finies
 //   - Terminé et Facturé    : bons clos déjà facturés
 // (valeurs techniques inchangées : `commande_portes`, `portes_validees`)
 export const MENUISERIE_TABS = [
-  ['petites_interventions', 'Petites interventions'],
+  ['petites_interventions', 'Demandes de devis'],
+  ['bon_travaux', 'Bons de travaux'],
   ['commande_portes', 'Chantiers neufs'],
   ['portes_validees', 'Devis validés'],
   ['termines', 'Terminés'],
