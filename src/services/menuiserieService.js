@@ -148,6 +148,15 @@ export const isWaiting = (order) =>
 export const isPlanningCandidate = (order) =>
   !['annule', 'termine', 'manuel_attente', 'facturation'].includes(fieldReason(order));
 
+// Qui a tapé le devis (ordre des boutons) : les menuisiers savent à qui demander.
+export const DEVIS_AUTHORS = ['Marie-Alice', 'Christina'];
+// « Devis validé le 08/12/2026 · n° 2026-118 · tapé par Marie-Alice »
+export const devisBadgeText = (order, { prefix = 'Devis validé', withDate = true } = {}) => [
+  `${prefix}${withDate && order?.devis_valide_date ? ` le ${new Date(order.devis_valide_date).toLocaleDateString('fr-FR')}` : ''}`,
+  order?.devis_number ? `n° ${order.devis_number}` : null,
+  order?.devis_author ? `tapé par ${order.devis_author}` : null,
+].filter(Boolean).join(' · ');
+
 // Statuts de facturation d'un bon — parcours de la secrétaire :
 // devis à faire -> devis fait -> à facturer -> en cours de facturation -> facturé
 export const BILLING_STATUS = {

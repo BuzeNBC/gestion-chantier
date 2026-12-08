@@ -13,7 +13,7 @@ import {
   typeLabel, statusLabel, computeOrderStatus, orderInterventions, newIntervention,
   findMenuiserieTrade, compareOrders, orderReceivedDate, sortInterventionOptions,
   MENUISERIE_TABS, orderMatchesTab, orderCategory, categoryLabel,
-  orderPhones, directionsUrls, isIOS, needsFieldVisit, isWaiting,
+  orderPhones, directionsUrls, isIOS, needsFieldVisit, isWaiting, devisBadgeText,
 } from '../../services/menuiserieService';
 import { generateMenuiseriePdf, openOrDownloadPdf } from '../../services/menuiseriePdf';
 import PhotoUploadButton from '../PhotoUploadButton';
@@ -670,7 +670,7 @@ function MenuisierInterface({ embedded = false, showAllBons = false } = {}) {
                     )}
                     {orderCategory(order) === 'commande_portes' && order.devis_valide && (
                       <span className="flex items-center gap-1 text-xs bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full font-semibold">
-                        <CheckCircle className="h-3 w-3" /> Devis validé
+                        <CheckCircle className="h-3 w-3" /> {devisBadgeText(order, { withDate: false })}
                       </span>
                     )}
                     <span className={`px-2 py-0.5 rounded-full text-xs ${MENUISERIE_STATUS_STYLES[aggStatus] || ''}`}>
@@ -989,6 +989,14 @@ function MenuisierInterface({ embedded = false, showAllBons = false } = {}) {
                 </>
               )}
             </div>
+          )}
+          {orderCategory(selectedOrder) === 'commande_portes' && (
+            <p className={`text-sm pt-2 border-t mt-2 ${selectedOrder.devis_valide ? 'text-teal-800' : 'text-gray-600'}`}>
+              <span className="text-gray-500">Devis :</span>{' '}
+              {selectedOrder.devis_valide
+                ? devisBadgeText(selectedOrder, { prefix: 'validé' })
+                : `en attente de validation${selectedOrder.devis_author ? ` · tapé par ${selectedOrder.devis_author}` : ''}`}
+            </p>
           )}
           {(selectedOrder.charge_affaire || selectedOrder.bt_number || orderReceivedDate(selectedOrder)) && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700 pt-2 border-t mt-2">

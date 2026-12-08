@@ -36,7 +36,7 @@ import {
   sortInterventionOptions, MENUISERIE_TABS, orderMatchesTab, orderFactureMonth,
   relanceBadgeStyle, relanceBorderStyle, orderRelances, newRelance,
   orderTotalHt, fmtEuro, directionsUrls, orderPhones, extractPhones,
-  FIELD_STATUS, fieldReasonLabel, needsFieldVisit, isWaiting,
+  FIELD_STATUS, fieldReasonLabel, needsFieldVisit, isWaiting, DEVIS_AUTHORS, devisBadgeText,
 } from '../../services/menuiserieService';
 import { exportMonthCsv, exportMonthPdf, monthLabel } from '../../services/menuiserieExport';
 import InterventionLinesEditor from './InterventionLinesEditor';
@@ -44,6 +44,27 @@ import AttachmentsEditor from './AttachmentsEditor';
 
 // Carte (Leaflet) chargée à la demande.
 const OrdersMap = lazy(() => import('./OrdersMap'));
+
+// Sélecteur « devis tapé par » : deux boutons (Marie-Alice / Christina), re-cliquer désélectionne.
+const DevisAuthorPicker = ({ value, onChange, label = 'Devis tapé par', small = false }) => (
+  <div>
+    <label className={`block font-medium mb-1 ${small ? 'text-xs text-teal-700' : 'text-sm'}`}>{label}</label>
+    <div className="flex gap-2">
+      {DEVIS_AUTHORS.map((name) => (
+        <button
+          key={name}
+          type="button"
+          onClick={() => onChange(value === name ? '' : name)}
+          className={`flex-1 px-3 ${small ? 'py-1.5 text-xs' : 'py-2 text-sm'} rounded-lg border font-medium ${
+            value === name ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+          }`}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  </div>
+);
 
 // Libellé d'un onglet (sous-sections + Devis validés + Terminés).
 const tabLabel = (tab) => (MENUISERIE_TABS.find(([v]) => v === tab) || [])[1] || tab;
@@ -150,6 +171,8 @@ const emptyForm = {
   received_date: '',
   devis_valide: false,
   devis_valide_date: '',
+  devis_number: '',
+  devis_author: '',
   field_status: 'auto',
   // Géolocalisation (remplie par l'autocomplétion ou au submit)
   latitude: null,
@@ -299,6 +322,8 @@ const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOption
     received_date: order.received_date || '',
     devis_valide: !!order.devis_valide,
     devis_valide_date: order.devis_valide_date || '',
+    devis_number: order.devis_number || '',
+    devis_author: order.devis_author || '',
     field_status: order.field_status || 'auto',
     ...geoFieldsFrom(order),
   } : {
@@ -402,6 +427,10 @@ const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOption
       devis_valide_date: form.category === 'commande_portes' && form.devis_valide
         ? form.devis_valide_date
         : null,
+      // N° et auteur du devis : conservés quelle que soit la sous-section
+      // (aussi renseignés depuis la facturation des demandes de devis)
+      devis_number: (form.devis_number || '').trim() || null,
+      devis_author: form.devis_author || null,
       reference: form.reference || null,
       bt_number: form.bt_number || null,
       client_phone: (form.client_phone || '').trim() || null,
@@ -684,13 +713,30 @@ const OrderForm = ({ order, menuisiers, interventionOptions, chargeAffaireOption
           </label>
           {form.devis_valide && (
             <div className="pl-6">
-              <label className="block text-xs font-medium text-teal-700 mb-1">Date de validation du devis *</label>
-              <input
-                type="date"
-                value={form.devis_valide_date || ''}
-                onChange={(e) => set('devis_valide_date', e.target.value)}
-                className="px-3 py-2 border border-teal-300 rounded-lg bg-white"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-teal-700 mb-1">Date de validation du devis *</label>
+                  <input
+                    type="date"
+                    value={form.devis_valide_date || ''}
+                    onChange={(e) => set('devis_valide_date', e.target.value)}
+                    className="w-full px-3 py-2 border border-teal-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-teal-700 mb-1">N° du devis</label>
+                  <input
+                    type="text"
+                    value={form.devis_number || ''}
+                    onChange={(e) => set('devis_number', e.target.value)}
+                    className="w-full px-3 py-2 border border-teal-300 rounded-lg bg-white"
+                    placeholder="Ex: D-2026-118"
+                  />
+                </div>
+              </div>
+              <div className="mt-2">
+                <DevisAuthorPicker value={form.devis_author || ''} onChange={(v) => set('devis_author', v)} small />
+              </div>
             </div>
           )}
         </div>
@@ -744,6 +790,7 @@ const BillingForm = ({ order, onSaved, onCancel }) => {
     return BILLING_STATUS[s] ? s : 'devis_a_faire';
   });
   const [invoiceNumber, setInvoiceNumber] = useState(order.invoice_number || '');
+  const [devisAuthor, setDevisAuthor] = useState(order.devis_author || '');
   const [billedDate, setBilledDate] = useState(order.billed_date || '');
   const [saving, setSaving] = useState(false);
 
@@ -770,6 +817,7 @@ const BillingForm = ({ order, onSaved, onCancel }) => {
           billing_status: billingStatus,
           invoice_number: invoiceNumber.trim() || null,
           billed_date: billedDate || null,
+          devis_author: devisAuthor || null,
         })
         .eq('id', order.id);
       if (error) throw error;
@@ -859,6 +907,9 @@ const BillingForm = ({ order, onSaved, onCancel }) => {
             className="w-full px-3 py-2 border border-gray-300 rounded-lg"
             placeholder="Ex: F-2026-042"
           />
+        </div>
+        <div className="sm:col-span-2">
+          <DevisAuthorPicker value={devisAuthor} onChange={setDevisAuthor} />
         </div>
         <div>
           <label className="block text-sm font-medium mb-1">Date de facturation</label>
@@ -1011,13 +1062,20 @@ const DevisValideForm = ({ order, onSave, onCancel }) => {
   const [date, setDate] = useState(
     order.devis_valide_date || new Date().toISOString().slice(0, 10)
   );
+  const [devisNumber, setDevisNumber] = useState(order.devis_number || '');
+  const [devisAuthor, setDevisAuthor] = useState(order.devis_author || '');
 
   const validate = () => {
     if (!date) {
       alert('Renseigne la date de validation du devis.');
       return;
     }
-    onSave({ devis_valide: true, devis_valide_date: date });
+    onSave({
+      devis_valide: true,
+      devis_valide_date: date,
+      devis_number: devisNumber.trim() || null,
+      devis_author: devisAuthor || null,
+    });
   };
 
   return (
@@ -1027,15 +1085,28 @@ const DevisValideForm = ({ order, onSave, onCancel }) => {
           ? 'Ce devis est validé. Tu peux corriger la date ou annuler la validation.'
           : 'Le chantier passera dans « Devis validés » (prêt pour production).'}
       </p>
-      <div>
-        <label className="block text-sm font-medium mb-1">Date de validation du devis *</label>
-        <input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="px-3 py-2 border border-gray-300 rounded-lg"
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-medium mb-1">Date de validation du devis *</label>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1">N° du devis</label>
+          <input
+            type="text"
+            value={devisNumber}
+            onChange={(e) => setDevisNumber(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+            placeholder="Ex: D-2026-118"
+          />
+        </div>
       </div>
+      <DevisAuthorPicker value={devisAuthor} onChange={setDevisAuthor} />
       <div className="flex items-center justify-between gap-3 pt-2">
         {order.devis_valide ? (
           <button
@@ -1054,7 +1125,7 @@ const DevisValideForm = ({ order, onSave, onCancel }) => {
             className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700"
           >
             <BadgeCheck className="h-4 w-4" />
-            {order.devis_valide ? 'Enregistrer la date' : 'Valider le devis'}
+            {order.devis_valide ? 'Enregistrer' : 'Valider le devis'}
           </button>
         </div>
       </div>
@@ -1814,7 +1885,7 @@ function MenuiserieManagement() {
                   order.devis_valide ? (
                     <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">
                       <BadgeCheck className="h-3 w-3" />
-                      Devis validé{order.devis_valide_date ? ` le ${new Date(order.devis_valide_date).toLocaleDateString('fr-FR')}` : ''}
+                      {devisBadgeText(order)}
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-600">

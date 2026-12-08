@@ -5,7 +5,7 @@ import {
   MENUISERIE_STATUS_STYLES, MENUISERIE_PHOTO_CATEGORIES, typeLabel, statusLabel,
   computeOrderStatus, orderInterventions, BILLING_STATUS_STYLES, billingLabel,
   effectiveBillingStatus, orderCategory, orderReceivedDate, relanceBadgeStyle,
-  orderRelances, orderTotalHt, fmtEuro, orderPhones, directionsUrls,
+  orderRelances, orderTotalHt, fmtEuro, orderPhones, directionsUrls, devisBadgeText,
 } from '../../services/menuiserieService';
 import { scheduledLabel } from '../../services/planningService';
 import { generateMenuiseriePdf, openOrDownloadPdf } from '../../services/menuiseriePdf';
@@ -111,7 +111,7 @@ const OrderDetail = ({ order, hideBilling = false, onEditIntervention }) => {
           <span className="text-gray-500">Devis :</span>{' '}
           {order.devis_valide ? (
             <span className="px-2 py-0.5 rounded-full text-xs bg-teal-100 text-teal-800 font-semibold">
-              Validé{order.devis_valide_date ? ` le ${new Date(order.devis_valide_date).toLocaleDateString('fr-FR')}` : ''}
+              {devisBadgeText(order, { prefix: 'Validé' })}
             </span>
           ) : (
             <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-600">En attente de validation</span>
